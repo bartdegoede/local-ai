@@ -1,19 +1,18 @@
-import functools
+import logging
 
 import mlx.core as mx
 import mlx_lm.server as server
 from mlx_lm.generate import maybe_quantize_kv_cache
 from mlx_lm.models.cache import KVCache, QuantizedKVCache
 
-from scripts.serve_mlxlm import patch_kv_quantization
+from scripts.serve_mlxlm import _wrap_stream_generate, patch_kv_quantization
 
 
 def test_patch_binds_kv_kwargs():
     orig = server.stream_generate
     try:
         patch_kv_quantization(kv_bits=8, kv_group_size=64, quantized_kv_start=5000)
-        assert isinstance(server.stream_generate, functools.partial)
-        kw = server.stream_generate.keywords
+        kw = server.stream_generate.kv_bound.keywords
         assert kw["kv_bits"] == 8
         assert kw["kv_group_size"] == 64
         assert kw["quantized_kv_start"] == 5000
@@ -40,3 +39,32 @@ def test_quantization_activates_past_start():
     cache[0].update_and_fetch(keys, values)
     maybe_quantize_kv_cache(cache, quantized_kv_start=5000, kv_group_size=64, kv_bits=8)
     assert isinstance(cache[0], QuantizedKVCache)
+
+
+def test_logs_tok_s_after_generation(caplog):
+    # The wrapper must thread KV kwargs through and log the LAST response's stats.
+    class FakeResp:
+        def __init__(self, generation_tokens, generation_tps, prompt_tokens, prompt_tps, peak_memory):
+            self.generation_tokens = generation_tokens
+            self.generation_tps = generation_tps
+            self.prompt_tokens = prompt_tokens
+            self.prompt_tps = prompt_tps
+            self.peak_memory = peak_memory
+
+    def fake_stream_generate(*args, **kwargs):
+        assert kwargs["kv_bits"] == 8  # kwargs are threaded through to the real function
+        assert kwargs["kv_group_size"] == 64
+        assert kwargs["quantized_kv_start"] == 5000
+        yield FakeResp(1, 10.0, 100, 500.0, 18.0)
+        yield FakeResp(2, 42.5, 100, 500.0, 18.5)
+
+    wrapped = _wrap_stream_generate(
+        fake_stream_generate, kv_bits=8, kv_group_size=64, quantized_kv_start=5000
+    )
+    with caplog.at_level(logging.INFO):
+        out = list(wrapped("prompt"))
+
+    assert len(out) == 2  # every response is passed through unchanged
+    messages = [r.getMessage() for r in caplog.records]
+    assert any("42.5 tok/s" in m for m in messages), messages  # last response's gen tps
+    assert any("18.50 GB" in m for m in messages), messages    # last response's peak memory
