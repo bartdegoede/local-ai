@@ -27,7 +27,7 @@ minimal, provider-agnostic OpenAI-compatible harness (4 tools: read/write/edit/b
 | Weight quant | 4-bit | ~17GB resident. Leaves large headroom on 48GB. |
 | Context window | **256K** | User wants full context for large multi-file work. |
 | KV-cache quant | **8-bit** (`--kv-bits 8`) | Independent of weight quant. KV cache defaults to fp16; at full 256K that is ~24GB. 8-bit halves it to ~12GB. KV cache is allocated lazily, so normal sessions stay light. |
-| Servers | Both, A/B'd | `mlx_lm.server` (baseline) + `mlx-serve` (Zig, throughput comparison). |
+| Servers | Both, A/B'd | `mlx_lm.server` (baseline, port 8730) + `mlx-serve` (Zig, port 8731, throughput comparison). Ports chosen above the crowded 8080 dev cluster and below the macOS ephemeral range to avoid conflicts with containers/dev servers. |
 | Client | Pi | Provider-agnostic OpenAI-compatible; same config points at either server. |
 | Bash safety | permission-gate extension | Require confirmation before the agent runs shell commands on the real filesystem. |
 
@@ -36,8 +36,8 @@ minimal, provider-agnostic OpenAI-compatible harness (4 tools: read/write/edit/b
 ```
 Pi (TUI coding agent)
   ~/.pi config: two providers
-     local-mlxlm    -> http://localhost:8080/v1
-     local-mlxserve -> http://localhost:8081/v1
+     local-mlxlm    -> http://localhost:8730/v1
+     local-mlxserve -> http://localhost:8731/v1
         |
         | OpenAI /v1/chat/completions (incl. tool-call schema)
         v
@@ -60,14 +60,14 @@ them with `/model` without any other change.
 
 ### 2. Server A — mlx-lm (baseline, reliable)
 - Already installed (`mlx-lm>=0.31.3` in `pyproject.toml`).
-- Launch: `mlx_lm.server --model <repo> --port 8080 --max-tokens <n> --kv-bits 8`
+- Launch: `mlx_lm.server --model <repo> --port 8730 --max-tokens <n> --kv-bits 8`
   (exact flag names confirmed during implementation against installed version).
 - Why baseline: official MLX, robust Qwen3 tool-call parsing, prompt caching.
 
 ### 3. Server B — mlx-serve (throughput A/B)
 - `ddalcu/mlx-serve`, Homebrew tap. Native Zig, OpenAI + Anthropic endpoints,
   speculative decoding, KV-cache quant. Claimed ~35% faster than LM Studio.
-- Launch on port 8081 with the same model + 8-bit KV cache.
+- Launch on port 8731 with the same model + 8-bit KV cache.
 
 ### 4. Client — Pi
 - Install per current Pi docs (`@mariozechner/pi-coding-agent` / `pi-coding-agent`).
@@ -88,7 +88,7 @@ them with `/model` without any other change.
 
 ## Verification
 
-1. **Server health** — `curl localhost:8080/v1/models` lists the model.
+1. **Server health** — `curl localhost:8730/v1/models` lists the model.
 2. **Raw completion** — `curl .../v1/chat/completions` returns text.
 3. **Tool-call smoke test** — a prompt that forces a tool call; confirm the
    OpenAI tool schema round-trips (the common failure mode for local models).
