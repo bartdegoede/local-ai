@@ -1,0 +1,15 @@
+[project]
+name = "mlx-server"
+version = "0.1.0"
+description = "Testing mlx-server"
+requires-python = ">=3.14"
+dependencies = [
+    "torch",
+    "numpy",
+    "lightgbm>=4.6.0",
+    "scikit-learn>=1.9.0",
+    "mlx-lm>=0.31.3",
+]
+
+[dependency-groups]
+dev = ["pytest", "ruff"]
