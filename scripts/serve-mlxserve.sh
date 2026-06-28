@@ -31,7 +31,28 @@ else
   done
 fi
 
-echo "mlx-serve model dir: $MODEL_DIR"
+# Preflight: mlx-serve trace-traps if it can't read real weight files (e.g. the
+# dir holds HF symlinks). Verify we have at least one non-empty, real
+# .safetensors plus a config before launching, so failures are clear up front.
+shards=0
+for f in "$MODEL_DIR"/*.safetensors; do
+  [ -e "$f" ] || continue
+  if [ -L "$f" ]; then
+    echo "ERROR: $f is a symlink; mlx-serve needs real files. Re-run without MODEL_PATH to materialize, or dereference." >&2
+    exit 1
+  fi
+  [ -s "$f" ] && shards=$((shards + 1))
+done
+if [ "$shards" -eq 0 ]; then
+  echo "ERROR: no usable .safetensors in $MODEL_DIR" >&2
+  exit 1
+fi
+if [ ! -f "$MODEL_DIR/config.json" ]; then
+  echo "ERROR: $MODEL_DIR/config.json missing" >&2
+  exit 1
+fi
+echo "mlx-serve model dir: $MODEL_DIR ($shards shard(s))"
+
 exec mlx-serve \
   --model "$MODEL_DIR" \
   --serve \

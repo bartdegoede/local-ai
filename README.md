@@ -123,9 +123,23 @@ MODEL=mlx-community/gemma-4-26B-A4B-it-qat-OptiQ-4bit ./scripts/serve-mlxserve.s
 ./scripts/bench.sh 8731
 ```
 
-> **Gemma 4 26B throughput (M4 Pro / 48 GB):** _results pending — run the commands above._
+**Gemma 4 26B-A4B throughput (M4 Pro / 48 GB, identical `bench.sh`, 256 tokens, temp 0):**
 
-Run one server at a time: each holds ~17 GB of weights.
+| Server | tok/s (wall-clock) | Notes |
+|---|---|---|
+| mlx-lm (8730) | ~50 | server-side generation ~52 tok/s, peak ~21 GB |
+| mlx-serve (8731) | ~48 | PLD speculative decoding on; also serves Anthropic + Responses APIs; binds `0.0.0.0` |
+
+Pure decode rates were ~52 tok/s (mlx-lm) vs ~49 tok/s (mlx-serve). On this
+free-form prompt mlx-serve **auto-disabled** its PLD speculative decoding
+(`spec-gate: ngram-score=0.000 < threshold 0.010`) — i.e. it judged the output
+not repetitive enough for speculation to pay off, and ran plain decode. PLD
+(prompt-lookahead) targets **copy-heavy** workloads — large code edits whose
+output echoes the prompt — where the n-gram gate clears and speculation engages,
+so mlx-serve may pull ahead on real agentic edits. For reference, Qwen3-Coder on
+mlx-lm runs ~71 tok/s wall-clock (it activates ~3B params/token vs Gemma's ~4B).
+
+Run one server at a time: each holds ~17–21 GB of weights.
 
 ## Troubleshooting
 
