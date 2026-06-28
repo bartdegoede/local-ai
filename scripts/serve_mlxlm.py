@@ -41,19 +41,25 @@ def _wrap_stream_generate(orig, kv_bits, kv_group_size, quantized_kv_start):
     @functools.wraps(orig)
     def stream_generate_with_stats(*args, **kwargs):
         last = None
-        for response in kv_bound(*args, **kwargs):
-            last = response
-            yield response
-        if last is not None:
-            logging.info(
-                "Generation stats: %d tokens @ %.1f tok/s "
-                "(prompt: %d tokens @ %.1f tok/s, peak memory: %.2f GB)",
-                last.generation_tokens,
-                last.generation_tps,
-                last.prompt_tokens,
-                last.prompt_tps,
-                last.peak_memory,
-            )
+        # mlx_lm.server breaks out of its consumption loop as soon as
+        # finish_reason is set (server.py:1013), which closes this generator
+        # with GeneratorExit at the yield. The `finally` ensures stats are
+        # still logged in that (normal) case, not only on full exhaustion.
+        try:
+            for response in kv_bound(*args, **kwargs):
+                last = response
+                yield response
+        finally:
+            if last is not None:
+                logging.info(
+                    "Generation stats: %d tokens @ %.1f tok/s "
+                    "(prompt: %d tokens @ %.1f tok/s, peak memory: %.2f GB)",
+                    last.generation_tokens,
+                    last.generation_tps,
+                    last.prompt_tokens,
+                    last.prompt_tps,
+                    last.peak_memory,
+                )
 
     stream_generate_with_stats.kv_bound = kv_bound
     stream_generate_with_stats._kv_patched = True
