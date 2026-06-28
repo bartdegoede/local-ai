@@ -1,7 +1,7 @@
 [project]
-name = "mlx-server"
+name = "local-ai"
 version = "0.1.0"
-description = "Testing mlx-server"
+description = "Local coding agent (Pi + Qwen3-Coder on MLX)"
 requires-python = ">=3.14"
 dependencies = [
     "torch",
