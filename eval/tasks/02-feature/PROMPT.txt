@@ -1,0 +1,1 @@
+Implement the `top_categories` function in expenses/report.py. It currently raises NotImplementedError, and there are tests describing the required behavior. Run the tests with `uv run pytest -q`, implement the function so the entire suite passes, and do not modify any files under tests/.
