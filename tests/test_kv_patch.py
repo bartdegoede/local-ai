@@ -5,18 +5,31 @@ import mlx_lm.server as server
 from mlx_lm.generate import maybe_quantize_kv_cache
 from mlx_lm.models.cache import KVCache, QuantizedKVCache
 
-from scripts.serve_mlxlm import _wrap_stream_generate, patch_kv_quantization
+from scripts.serve_mlxlm import (
+    _wrap_stream_generate,
+    force_single_stream,
+    patch_kv_quantization,
+)
 
 
 class FakeResp:
     """Stand-in for mlx_lm.generate.GenerationResponse with the stats fields."""
 
-    def __init__(self, generation_tokens, generation_tps, prompt_tokens, prompt_tps, peak_memory):
+    def __init__(
+        self,
+        generation_tokens,
+        generation_tps,
+        prompt_tokens,
+        prompt_tps,
+        peak_memory,
+        finish_reason=None,
+    ):
         self.generation_tokens = generation_tokens
         self.generation_tps = generation_tps
         self.prompt_tokens = prompt_tokens
         self.prompt_tps = prompt_tps
         self.peak_memory = peak_memory
+        self.finish_reason = finish_reason
 
 
 def test_patch_binds_kv_kwargs():
@@ -52,44 +65,91 @@ def test_quantization_activates_past_start():
     assert isinstance(cache[0], QuantizedKVCache)
 
 
-def test_logs_tok_s_after_full_generation(caplog):
-    # The wrapper must thread KV kwargs through and log the LAST response's stats.
+def test_threads_kv_kwargs_through():
+    captured = {}
+
     def fake_stream_generate(*args, **kwargs):
-        assert kwargs["kv_bits"] == 8  # kwargs are threaded through to the real function
-        assert kwargs["kv_group_size"] == 64
-        assert kwargs["quantized_kv_start"] == 5000
-        yield FakeResp(1, 10.0, 100, 500.0, 18.0)
-        yield FakeResp(2, 42.5, 100, 500.0, 18.5)
+        captured.update(kwargs)
+        yield FakeResp(1, 10.0, 100, 500.0, 18.0, finish_reason="stop")
 
     wrapped = _wrap_stream_generate(
         fake_stream_generate, kv_bits=8, kv_group_size=64, quantized_kv_start=5000
     )
-    with caplog.at_level(logging.INFO):
-        out = list(wrapped("prompt"))
-
-    assert len(out) == 2  # every response is passed through unchanged
-    messages = [r.getMessage() for r in caplog.records]
-    assert any("42.5 tok/s" in m for m in messages), messages  # last response's gen tps
-    assert any("18.50 GB" in m for m in messages), messages    # last response's peak memory
+    list(wrapped("prompt"))
+    assert captured["kv_bits"] == 8
+    assert captured["kv_group_size"] == 64
+    assert captured["quantized_kv_start"] == 5000
 
 
-def test_logs_when_consumer_breaks_early(caplog):
-    # mlx_lm.server breaks out of its `for gen in stream_generate(...)` loop as soon
-    # as finish_reason is set (server.py:1013-1014), closing our generator with
-    # GeneratorExit. Stats must STILL be logged for the last consumed response.
+def test_logs_terminal_stats_even_if_generator_never_closed(caplog):
+    # Reproduces the real server behavior: mlx_lm.server consumes tokens in a
+    # worker thread and breaks the loop on finish_reason; it may never resume or
+    # close our generator. Logging must NOT depend on a finally that only runs
+    # on close. Here we deliberately KEEP the generator referenced (never close,
+    # never exhaust) and assert the terminal stats were already logged.
     def fake_stream_generate(*args, **kwargs):
-        yield FakeResp(1, 10.0, 100, 500.0, 18.0)
-        yield FakeResp(2, 42.5, 100, 500.0, 18.5)
-        yield FakeResp(3, 99.9, 100, 500.0, 19.0)  # would-be next, never consumed
+        yield FakeResp(1, 10.0, 100, 500.0, 18.0, finish_reason=None)
+        yield FakeResp(2, 42.5, 100, 500.0, 18.5, finish_reason="stop")  # terminal
+        yield FakeResp(3, 99.9, 100, 500.0, 19.0, finish_reason=None)    # never requested
 
     wrapped = _wrap_stream_generate(
         fake_stream_generate, kv_bits=8, kv_group_size=64, quantized_kv_start=5000
     )
     gen = wrapped("prompt")
     with caplog.at_level(logging.INFO):
-        next(gen)        # first response
-        next(gen)        # second response (this is the "last" one the server saw)
-        gen.close()      # server breaks the loop -> GeneratorExit raised at the yield
+        next(gen)  # first token
+        next(gen)  # terminal token -> stats logged BEFORE this returns
+        # gen stays referenced and open; no close(), no GC finalization
 
     messages = [r.getMessage() for r in caplog.records]
     assert any("42.5 tok/s" in m for m in messages), messages
+    assert any("18.50 GB" in m for m in messages), messages
+    assert gen is not None  # keep the generator alive (finally must not be relied on)
+
+
+def test_does_not_double_log(caplog):
+    # After logging the terminal response, exhausting the generator must not log again.
+    def fake_stream_generate(*args, **kwargs):
+        yield FakeResp(1, 10.0, 100, 500.0, 18.0, finish_reason=None)
+        yield FakeResp(2, 42.5, 100, 500.0, 18.5, finish_reason="stop")
+
+    wrapped = _wrap_stream_generate(
+        fake_stream_generate, kv_bits=8, kv_group_size=64, quantized_kv_start=5000
+    )
+    with caplog.at_level(logging.INFO):
+        list(wrapped("prompt"))  # full exhaustion (terminal logged, then finally fallback skipped)
+
+    stat_logs = [m for m in (r.getMessage() for r in caplog.records) if "Generation stats" in m]
+    assert len(stat_logs) == 1, stat_logs
+
+
+def test_force_single_stream_disables_batching():
+    # Batching must be disabled so requests reach _serve_single (the only path
+    # that uses our patched stream_generate). Otherwise KV quant + logging never
+    # run for a batchable model.
+    orig = server.ResponseGenerator._is_batchable
+    try:
+        force_single_stream()
+        assert server.ResponseGenerator._is_batchable(None, None) is False
+    finally:
+        server.ResponseGenerator._is_batchable = orig
+
+
+def test_fallback_logs_when_no_finish_reason(caplog):
+    # If a stream ends/closes without any finish_reason (e.g. client disconnect),
+    # the finally fallback still logs the last seen response on close.
+    def fake_stream_generate(*args, **kwargs):
+        yield FakeResp(1, 10.0, 100, 500.0, 18.0, finish_reason=None)
+        yield FakeResp(2, 33.3, 100, 500.0, 18.5, finish_reason=None)
+
+    wrapped = _wrap_stream_generate(
+        fake_stream_generate, kv_bits=8, kv_group_size=64, quantized_kv_start=5000
+    )
+    gen = wrapped("prompt")
+    with caplog.at_level(logging.INFO):
+        next(gen)
+        next(gen)
+        gen.close()  # disconnect -> GeneratorExit -> finally fallback
+
+    messages = [r.getMessage() for r in caplog.records]
+    assert any("33.3 tok/s" in m for m in messages), messages
