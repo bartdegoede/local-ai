@@ -47,6 +47,10 @@ cd ~/some/project
 
 Inside Pi, switch models with `/model`; the local provider is `local-mlxlm`.
 
+**Prefer Codex or Claude Code?** See [docs/connecting-clients.md](docs/connecting-clients.md)
+for pointing those at this server (Codex works via a custom OpenAI provider;
+Claude Code needs a proxy or mlx-serve's Anthropic endpoint).
+
 ## How it works
 
 ```
