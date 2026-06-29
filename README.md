@@ -81,6 +81,32 @@ Per-request stats are logged by the server, e.g.:
 Generation stats: 256 tokens @ 88.2 tok/s (prompt: 26 tokens @ 143.1 tok/s, peak memory: 17.26 GB)
 ```
 
+## Is it good enough? (agentic eval)
+
+Throughput isn't the question for a Claude fallback — *can it actually do the
+work* is. `eval/` runs real coding tasks through Pi and scores them with each
+task's own pytest suite (objective pass/fail), not by eyeballing output.
+
+First measured run (Qwen3-Coder-30B on mlx-lm, M4 Pro):
+
+| Task | Result | Time |
+|---|---|---|
+| `01-bugfix` — cross-file bug (fails in `report.py`, root cause in `account.py`) | ✅ PASS | 57s |
+| `02-feature` — implement `top_categories` from a failing-test spec | ✅ PASS | 29s |
+
+Both suites went green; the feature impl was clean, the bugfix correct (with one
+harmless extra edit). **Verdict:** viable as a budget fallback for tasks of this
+class. Scale the eval with your own repos before relying on it — see
+[`eval/README.md`](../eval/README.md). Note: agentic editing only works because
+the launcher patches mlx-lm's Qwen3-Coder tool parser (stock mlx-lm crashes on
+multi-line edit arguments).
+
+Observed across the real multi-turn loop (server logs): peak memory plateaued at
+**~21 GB** even as context grew to ~8K tokens and the prompt cache filled to
+~2.4 GB — well within 48 GB. Decode ran ~79 tok/s at small context, easing to
+~45 tok/s near 8K (normal KV-attention slowdown); cached turns prefilled at
+800+ tok/s vs ~460 cold, so multi-turn sessions stay snappy.
+
 ## Scripts
 
 | Script | What it does |
