@@ -10,7 +10,7 @@
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
-MODEL="mlx-community/Qwen3-Coder-30B-A3B-Instruct-4bit-DWQ"
+MODEL="${PI_MODEL:-mlx-community/Qwen3-Coder-30B-A3B-Instruct-4bit-DWQ}"
 
 exec pi \
   --provider "${PI_PROVIDER:-local-mlxlm}" \

@@ -128,6 +128,27 @@ Prompt caching is active: cached turns prefill at 800+ tok/s vs ~460 cold, so
 multi-turn loops stay snappy, and memory plateaus rather than ballooning — the
 "don't brick the machine" goal, confirmed under real load.
 
+### mlx-lm vs LM Studio
+
+[LM Studio](https://lmstudio.ai/) runs the same MLX model and is the polished
+alternative — and notably, it exposes as GUI toggles exactly what we patched into
+`mlx_lm.server` by hand: **8-bit KV cache, quantize-after-5000-tokens, group
+size**. Matched settings (8-bit KV, 256K context, same `bench.sh`, 256 tokens):
+
+| Server | wall-clock | decode (server-reported) | agentic editing | setup |
+|---|---|---|---|---|
+| **mlx-lm** (this repo, patched) | ~85 tok/s | ~88 tok/s | works **after** our tool-parser patch | 4 in-process patches |
+| **LM Studio** | ~80 tok/s | ~80 tok/s | works **out of the box** | checkboxes |
+
+The takeaway: rolling your own with mlx-lm is a bit faster (~7–10%) and entirely
+yours, but LM Studio hands you the same tuning as a GUI **and its MLX runtime
+parses Qwen3-Coder's multi-line tool calls correctly with no patching** — the very
+bug that crashes stock `mlx_lm.server` on the first real edit. If you want
+zero-fuss, LM Studio is a legitimate option; point Pi at it with the
+`local-lmstudio` provider (`pi/models.json`, port 1234). LM Studio reports its own
+tok/s via its native `/api/v0/chat/completions` endpoint (the OpenAI `/v1` one
+leaves `stats` empty).
+
 <details>
 <summary>Server A/B footnote (mlx-serve vs mlx-lm, Gemma 4)</summary>
 
