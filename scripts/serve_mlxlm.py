@@ -15,13 +15,77 @@ All CLI flags are passed straight through to mlx_lm.server (e.g. --model,
 """
 
 import functools
+import json
 import logging
 
 import mlx_lm.server as server
+import mlx_lm.tool_parsers.qwen3_coder as qwen3_coder
 
 KV_BITS = 8
 KV_GROUP_SIZE = 64
 QUANTIZED_KV_START = 5000
+
+
+def _loads_tolerant(text):
+    """json.loads, but tolerant of raw (unescaped) control chars inside strings.
+
+    Qwen3-Coder emits tool-call arguments where multi-line string values — e.g.
+    the oldText/newText of a code edit — contain literal newlines. That is invalid
+    JSON, so plain json.loads raises. We escape control chars that appear *inside*
+    string literals and retry.
+    """
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        out = []
+        in_str = False
+        escaped = False
+        for ch in text:
+            if escaped:
+                out.append(ch)
+                escaped = False
+            elif ch == "\\":
+                out.append(ch)
+                escaped = True
+            elif ch == '"':
+                in_str = not in_str
+                out.append(ch)
+            elif in_str and ch == "\n":
+                out.append("\\n")
+            elif in_str and ch == "\r":
+                out.append("\\r")
+            elif in_str and ch == "\t":
+                out.append("\\t")
+            else:
+                out.append(ch)
+        return json.loads("".join(out))
+
+
+def patch_tool_parser() -> None:
+    """Make the Qwen3-Coder tool-call parser tolerant of multi-line arguments.
+
+    mlx-lm's qwen3_coder parser parses array/object params with json.loads then
+    ast.literal_eval; both raise on the literal newlines Qwen emits inside code
+    edits, which crashes the request handler mid-stream (the client sees "stream
+    ended without finish_reason"). We wrap _convert_param_value to recover via a
+    tolerant JSON parse, falling back to the raw string. Idempotent.
+    """
+    orig = qwen3_coder._convert_param_value
+    if getattr(orig, "_tolerant", False):
+        return
+
+    @functools.wraps(orig)
+    def _convert_param_value(param_value, param_name, param_config):
+        try:
+            return orig(param_value, param_name, param_config)
+        except (ValueError, SyntaxError):
+            try:
+                return _loads_tolerant(param_value)
+            except Exception:
+                return param_value
+
+    _convert_param_value._tolerant = True
+    qwen3_coder._convert_param_value = _convert_param_value
 
 
 def _wrap_stream_generate(orig, kv_bits, kv_group_size, quantized_kv_start):
@@ -112,6 +176,7 @@ def force_single_stream() -> None:
 def main() -> None:
     patch_kv_quantization()
     force_single_stream()
+    patch_tool_parser()
     server.main()
 
 

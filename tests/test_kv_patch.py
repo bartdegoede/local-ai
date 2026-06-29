@@ -5,10 +5,14 @@ import mlx_lm.server as server
 from mlx_lm.generate import maybe_quantize_kv_cache
 from mlx_lm.models.cache import KVCache, QuantizedKVCache
 
+import mlx_lm.tool_parsers.qwen3_coder as qwen3_coder
+
 from scripts.serve_mlxlm import (
+    _loads_tolerant,
     _wrap_stream_generate,
     force_single_stream,
     patch_kv_quantization,
+    patch_tool_parser,
 )
 
 
@@ -121,6 +125,47 @@ def test_does_not_double_log(caplog):
 
     stat_logs = [m for m in (r.getMessage() for r in caplog.records) if "Generation stats" in m]
     assert len(stat_logs) == 1, stat_logs
+
+
+def test_loads_tolerant_handles_unescaped_newlines():
+    # Valid JSON still parses.
+    assert _loads_tolerant('{"a": 1}') == {"a": 1}
+    # Raw newlines inside a string value (what Qwen emits for code edits).
+    payload = '[{"oldText": "def f():\n    pass", "newText": "def f():\n    return 1"}]'
+    result = _loads_tolerant(payload)
+    assert result[0]["oldText"] == "def f():\n    pass"
+    assert result[0]["newText"] == "def f():\n    return 1"
+
+
+def test_patch_tool_parser_recovers_multiline_edit():
+    # The real crash: an array param whose strings contain literal newlines.
+    # Unpatched, mlx-lm raises (json.loads -> ast.literal_eval both fail).
+    orig = qwen3_coder._convert_param_value
+    payload = '[{"oldText": "a\nb", "newText": "c\nd"}]'
+    cfg = {"edits": {"type": "array"}}
+    try:
+        # Sanity: the original raises on this input.
+        import pytest
+
+        with pytest.raises((ValueError, SyntaxError)):
+            orig(payload, "edits", cfg)
+        # Patched: it recovers the structured value.
+        patch_tool_parser()
+        result = qwen3_coder._convert_param_value(payload, "edits", cfg)
+        assert result == [{"oldText": "a\nb", "newText": "c\nd"}]
+    finally:
+        qwen3_coder._convert_param_value = orig
+
+
+def test_patch_tool_parser_is_idempotent():
+    orig = qwen3_coder._convert_param_value
+    try:
+        patch_tool_parser()
+        once = qwen3_coder._convert_param_value
+        patch_tool_parser()
+        assert qwen3_coder._convert_param_value is once
+    finally:
+        qwen3_coder._convert_param_value = orig
 
 
 def test_force_single_stream_disables_batching():
