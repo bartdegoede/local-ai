@@ -1,0 +1,1 @@
+This project's test suite has failing tests. Run the tests with `uv run pytest -q`, find the underlying bug, and fix it so the entire suite passes. The bug is in the library code, not the tests — do not modify any files under tests/. Make the smallest change that fixes the root cause.

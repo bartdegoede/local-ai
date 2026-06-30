@@ -1,0 +1,8 @@
+[project]
+name = "eval-expenses"
+version = "0"
+requires-python = ">=3.11"
+dependencies = ["pytest"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]

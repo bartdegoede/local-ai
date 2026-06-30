@@ -6,3 +6,6 @@ __pycache__/
 # Local model cache / scratch
 scratch/
 *.log
+
+# eval transcripts/results
+eval/results/

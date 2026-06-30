@@ -14,7 +14,7 @@
 - **Model:** `mlx-community/Qwen3-Coder-30B-A3B-Instruct-4bit-DWQ`. Fallback if it fails to load: `mlx-community/Qwen3-Coder-30B-A3B-Instruct-4bit`. Optional quality upgrade: `mlx-community/Qwen3-Coder-30B-A3B-Instruct-4bit-dwq-v2`.
 - **Weights:** 4-bit (~17GB resident).
 - **KV cache:** 8-bit, `kv_group_size=64`, `quantized_kv_start=5000` (don't quantize small caches; matches mlx-lm's `generate` default).
-- **Context window:** 256K = `262144` tokens everywhere (server `--max-tokens` is the *generation* cap, separate; set to `8192`).
+- **Context window:** 256K = `262144` tokens everywhere (server `--max-tokens` is the per-response *generation* cap, separate from context; set to `32768` for headroom on large file writes).
 - **Ports:** mlx-lm baseline = **8730**; mlx-serve = **8731**. (Above the 8080 dev cluster, below the macOS ephemeral range.)
 - **Platform:** macOS, Apple M4 Pro, 48GB unified memory. Keep ≥~20GB free. Do **not** change `iogpu.wired_limit_mb`.
 - **Bash safety:** enable Pi's permission-gate so the agent's shell tool requires confirmation.
@@ -192,7 +192,7 @@ exec uv run python scripts/serve_mlxlm.py \
   --model "$MODEL" \
   --port "$PORT" \
   --host 127.0.0.1 \
-  --max-tokens 8192 \
+  --max-tokens 32768 \
   --log-level INFO
 ```
 
@@ -404,7 +404,7 @@ Create `pi/models.json`:
           "id": "mlx-community/Qwen3-Coder-30B-A3B-Instruct-4bit-DWQ",
           "name": "Qwen3-Coder 30B (mlx-lm, 8730)",
           "contextWindow": 262144,
-          "maxTokens": 8192,
+          "maxTokens": 32768,
           "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 }
         }
       ]
@@ -422,7 +422,7 @@ Create `pi/models.json`:
           "id": "mlx-community/Qwen3-Coder-30B-A3B-Instruct-4bit-DWQ",
           "name": "Qwen3-Coder 30B (mlx-serve, 8731)",
           "contextWindow": 262144,
-          "maxTokens": 8192,
+          "maxTokens": 32768,
           "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 }
         }
       ]
