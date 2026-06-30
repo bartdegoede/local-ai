@@ -4,10 +4,6 @@ version = "0.1.0"
 description = "Local coding agent (Pi + Qwen3-Coder on MLX)"
 requires-python = ">=3.14"
 dependencies = [
-    "torch",
-    "numpy",
-    "lightgbm>=4.6.0",
-    "scikit-learn>=1.9.0",
     "mlx-lm>=0.31.3",
 ]
 
@@ -16,3 +12,6 @@ dev = ["pytest", "ruff"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
+# Only our unit tests. The eval/ fixtures are standalone projects run via
+# eval/run-eval.sh (each from its own dir), not collected from the repo root.
+testpaths = ["tests"]
